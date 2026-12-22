@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/cloudwego/eino-examples/quickstart/chatwitheino/msgops"
 	"github.com/cloudwego/eino-ext/components/model/agenticopenai"
 	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/callbacks"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
@@ -27,7 +29,14 @@ type Message = *schema.AgenticMessage
 
 func main() {
 	sessionID := flag.String("session", "", "ID phiên cần mở")
+	traceEnabled := flag.Bool("trace", false, "Ghi trace của model và tool")
 	flag.Parse()
+
+	// Đăng ký callback một lần khi khởi động. Trace được ghi ra stderr.
+	if *traceEnabled {
+		logger := log.New(os.Stderr, "[trace] ", 0)
+		callbacks.AppendGlobalHandlers(newTraceHandler(logger))
+	}
 
 	if err := godotenv.Load(); err != nil && !os.IsNotExist(err) {
 		fmt.Fprintln(os.Stderr, "Không nạp được file .env.")
@@ -142,7 +151,15 @@ func main() {
 			os.Exit(1)
 		}
 		messages := msgops.NormalizeMessagesForModelInput(session.GetMessages())
-		answerText, err := runTurn(ctxConfig, runner, messages)
+		turnCtx := ctxConfig
+		if *traceEnabled {
+			// Các lần gọi model và tool trong cùng câu hỏi dùng chung mã lượt.
+			turnCtx = context.WithValue(ctxConfig, turnTraceKey{}, turnTrace{
+				sessionID: session.ID,
+				turnID:    uuid.NewString(),
+			})
+		}
+		answerText, err := runTurn(turnCtx, runner, messages)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Lỗi xử lý lượt:", err)
 			continue
