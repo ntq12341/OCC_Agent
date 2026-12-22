@@ -47,10 +47,12 @@ func main() {
 	// })
 
 	ctxConfig := context.Background()
+	modelMaxRetries := 4
 	client, err := agenticopenai.NewResponsesModel(ctxConfig, &agenticopenai.ResponsesConfig{
-		APIKey:  apiKey,
-		Model:   os.Getenv("GWEN_MODEL"),
-		BaseURL: os.Getenv("GWEN_BASE_URL"),
+		APIKey:     apiKey,
+		Model:      os.Getenv("GWEN_MODEL"),
+		BaseURL:    os.Getenv("GWEN_BASE_URL"),
+		MaxRetries: &modelMaxRetries,
 	})
 
 	if err != nil {
@@ -84,6 +86,9 @@ func main() {
 		Instruction: instruction,
 		ToolsConfig: toolsConfig,
 		Backend:     backend,
+		Handlers: []adk.TypedChatModelAgentMiddleware[Message]{
+			&toolErrorMiddleware{},
+		},
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Lỗi tạo DeepAgent:", err)
