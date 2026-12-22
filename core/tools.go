@@ -2,14 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"path"
-	"path/filepath"
-	"runtime"
-	"strings"
+	"strconv"
 	"time"
 
-	"github.com/cloudwego/eino/adk/middlewares/filesystem"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 	"github.com/cloudwego/eino/schema"
@@ -33,57 +28,29 @@ func newTimeTool() tool.InvokableTool {
 	})
 }
 
-func normalizeFileToolPath(_ context.Context, name, arguments string) (string, error) {
-	if runtime.GOOS != "windows" {
-		return arguments, nil
-	}
+func newCountTool() (tool.StreamableTool, error) {
+	return utils.InferStreamTool(
+		"count_to_three",
+		"Đếm từ 1 đến 3, mỗi giây gửi một số.",
+		func(ctx context.Context, _ struct{}) (*schema.StreamReader[string], error) {
+			reader, writer := schema.Pipe[string](0)
 
-	var field string
-	switch name {
-	case filesystem.ToolNameReadFile, filesystem.ToolNameWriteFile, filesystem.ToolNameEditFile:
-		field = "file_path"
-	case filesystem.ToolNameLs, filesystem.ToolNameGlob, filesystem.ToolNameGrep:
-		field = "path"
-	default:
-		return arguments, nil
-	}
+			go func() {
+				defer writer.Close()
+				for n := 1; n <= 3; n++ {
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(time.Second):
+					}
 
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(arguments), &fields); err != nil {
-		return "", err
-	}
+					if closed := writer.Send(strconv.Itoa(n), nil); closed {
+						return
+					}
+				}
+			}()
 
-	rawPath, ok := fields[field]
-	if !ok {
-		return arguments, nil
-	}
-
-	var filePath string
-	if err := json.Unmarshal(rawPath, &filePath); err != nil {
-		return "", err
-	}
-	if filepath.IsAbs(filePath) {
-		return arguments, nil
-	}
-
-	mounted, ok := strings.CutPrefix(path.Clean(strings.ReplaceAll(filePath, "\\", "/")), "/mnt/")
-	if !ok {
-		return arguments, nil
-	}
-	drive, rest, _ := strings.Cut(mounted, "/")
-	if len(drive) != 1 {
-		return arguments, nil
-	}
-	drive = strings.ToUpper(drive)
-	if drive[0] < 'A' || drive[0] > 'Z' {
-		return arguments, nil
-	}
-
-	nativePath, err := json.Marshal(filepath.FromSlash(drive + ":/" + rest))
-	if err != nil {
-		return "", err
-	}
-	fields[field] = nativePath
-	normalized, err := json.Marshal(fields)
-	return string(normalized), err
+			return reader, nil
+		},
+	)
 }
